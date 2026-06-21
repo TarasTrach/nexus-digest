@@ -7,6 +7,10 @@ import { MtprotoModule } from './mtproto/mtproto.module';
 import { IngestModule } from './ingest/ingest.module';
 import { FilterModule } from './filter/filter.module';
 import { EmbeddingModule } from './embedding/embedding.module';
+import { DedupModule } from './dedup/dedup.module';
+import { ScoreModule } from './score/score.module';
+import { QueueModule } from './queue/queue.module';
+import { DigestModule } from './digest/digest.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -21,6 +25,10 @@ import { HealthController } from './health.controller';
     IngestModule,
     FilterModule,
     EmbeddingModule,
+    DedupModule,
+    ScoreModule,
+    QueueModule,
+    DigestModule,
   ],
   controllers: [HealthController],
 })

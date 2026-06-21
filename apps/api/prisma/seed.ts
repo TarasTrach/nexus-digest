@@ -7,11 +7,6 @@ async function main() {
   const scheduleCron = process.env.DIGEST_CRON || '0 8 * * *';
   const userId = process.env.DIGEST_USER_ID || null;
 
-  const interestProfile =
-    'PLACEHOLDER interest profile. Replace with a description of the topics, ' +
-    'people, and sources you care about, and what to ignore. Used by ScoreService ' +
-    'to rank news relevance.';
-
   const settings = await prisma.settings.upsert({
     where: { id: 'default' },
     // Do not overwrite interestProfile/signalBudget on re-seed so manual edits persist.
@@ -21,9 +16,16 @@ async function main() {
       model,
       scheduleCron,
       userId,
-      interestProfile,
+      // interestProfile is optional: when null, scoring is neutral (by intrinsic newsworthiness).
+      interestProfile: null,
       signalBudget: 12,
     },
+  });
+
+  // One-off cleanup: drop the legacy placeholder so neutral scoring kicks in.
+  await prisma.settings.updateMany({
+    where: { interestProfile: { startsWith: 'PLACEHOLDER' } },
+    data: { interestProfile: null },
   });
 
   console.log('Seeded Settings:', {

@@ -21,7 +21,9 @@ interface LlmVerdict {
   category: 'ad' | 'spam' | 'water' | 'news';
 }
 
-const MAX_POSTS_PER_RUN = 300;
+// Process pending posts in pages, looping until none remain (or the safety cap).
+const PAGE_SIZE = 200;
+const SAFETY_CAP = 5000;
 const LLM_BATCH_SIZE = 15;
 // Truncated text is enough to judge ad/spam/water and keeps token cost low.
 const TEXT_LIMIT = 600;
@@ -74,38 +76,49 @@ export class FilterService {
   ) {}
 
   async run(ctx?: LlmContext): Promise<FilterRunResult> {
-    const posts = await this.prisma.post.findMany({
-      where: { adScore: null },
-      orderBy: { date: 'desc' },
-      take: MAX_POSTS_PER_RUN,
-      select: { id: true, text: true },
-    });
-
-    if (posts.length === 0) {
-      this.logger.log('No posts pending filtering.');
-      return { total: 0, byRules: 0, byLlm: 0 };
-    }
-
+    let total = 0;
     let byRules = 0;
-    const llmQueue: PendingPost[] = [];
-
-    for (const post of posts) {
-      const verdict = classifyByRules(post.text);
-      if (verdict) {
-        await this.prisma.post.update({ where: { id: post.id }, data: { adScore: verdict.adScore } });
-        byRules++;
-      } else {
-        llmQueue.push({ id: post.id, text: post.text });
-      }
-    }
-
     let byLlm = 0;
-    for (const batch of chunk(llmQueue, LLM_BATCH_SIZE)) {
-      byLlm += await this.classifyBatch(batch, ctx);
+
+    // Loop over pages of unfiltered posts until the backlog is cleared.
+    for (;;) {
+      if (total >= SAFETY_CAP) {
+        this.logger.warn(`Filter safety cap (${SAFETY_CAP}) reached; stopping this run.`);
+        break;
+      }
+
+      const posts = await this.prisma.post.findMany({
+        where: { adScore: null },
+        orderBy: { date: 'desc' },
+        take: PAGE_SIZE,
+        select: { id: true, text: true },
+      });
+      if (posts.length === 0) break;
+
+      const llmQueue: PendingPost[] = [];
+      for (const post of posts) {
+        const verdict = classifyByRules(post.text);
+        if (verdict) {
+          await this.prisma.post.update({ where: { id: post.id }, data: { adScore: verdict.adScore } });
+          byRules++;
+        } else {
+          llmQueue.push({ id: post.id, text: post.text });
+        }
+      }
+
+      for (const batch of chunk(llmQueue, LLM_BATCH_SIZE)) {
+        byLlm += await this.classifyBatch(batch, ctx);
+      }
+
+      total += posts.length;
     }
 
-    this.logger.log(`Filtered ${posts.length} posts (rules: ${byRules}, llm: ${byLlm}).`);
-    return { total: posts.length, byRules, byLlm };
+    if (total === 0) {
+      this.logger.log('No posts pending filtering.');
+    } else {
+      this.logger.log(`Filtered ${total} posts (rules: ${byRules}, llm: ${byLlm}).`);
+    }
+    return { total, byRules, byLlm };
   }
 
   private async classifyBatch(batch: PendingPost[], ctx?: LlmContext): Promise<number> {

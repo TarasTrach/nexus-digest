@@ -7,6 +7,7 @@ import { resolveSessionPath } from './session-path';
 export class MtprotoClientService implements OnModuleDestroy {
   private readonly logger = new Logger(MtprotoClientService.name);
   private client?: TelegramClient;
+  private started = false;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -30,6 +31,17 @@ export class MtprotoClientService implements OnModuleDestroy {
   /** Returns the logged-in user, or throws if the session is missing/invalid. */
   async getMe(): Promise<User> {
     return this.getClient().getMe();
+  }
+
+  /**
+   * Ensure the client is connected and its storage (incl. peers repository) is
+   * loaded before issuing history/peer calls. Uses getMe() which connects using
+   * the stored session and throws clearly if not authorized (no interactive prompt).
+   */
+  async ensureStarted(): Promise<void> {
+    if (this.started) return;
+    await this.getClient().getMe();
+    this.started = true;
   }
 
   async onModuleDestroy(): Promise<void> {

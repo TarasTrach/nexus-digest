@@ -37,6 +37,9 @@ export class IngestService {
       return [];
     }
 
+    // Connect and load the session/peers repository before resolving peers.
+    await this.mtproto.ensureStarted();
+
     const results: IngestResult[] = [];
     for (const channel of channels) {
       const label = channel.username ? `@${channel.username}` : channel.title;
