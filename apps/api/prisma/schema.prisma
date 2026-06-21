@@ -1,0 +1,17 @@
+// Nexus Digest - Prisma schema
+// M0: bootstrap only. Datasource is wired with the pgvector extension and the
+// `postgresqlExtensions` preview feature so M1 can add the data models
+// (including `Unsupported("vector(768)")` columns) without re-plumbing.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+// Data models are intentionally absent in M0 and arrive in M1.
