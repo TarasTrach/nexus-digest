@@ -17,7 +17,6 @@ export class DigestScheduler implements OnModuleInit {
     const settings = await this.prisma.settings.findUnique({ where: { id: 'default' } });
     const cron = settings?.scheduleCron ?? process.env.DIGEST_CRON ?? '0 8 * * *';
 
-    // Re-adding an identical repeatable job is idempotent (keyed by name + pattern).
     await this.queue.add(
       'scheduled',
       { trigger: 'cron' },

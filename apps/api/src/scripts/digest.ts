@@ -1,37 +1,24 @@
 import { NestFactory } from '@nestjs/core';
-import { getQueueToken } from '@nestjs/bullmq';
-import { Queue, QueueEvents } from 'bullmq';
 import { AppModule } from '../app.module';
-import { DIGEST_QUEUE, DigestJobData, parseRedisConnection } from '../queue/queue.constants';
+import { DigestPipelineService } from '../digest/digest-pipeline.service';
 
+// Dev runner: executes the pipeline directly (no queue, no delivery).
+// The queue worker + Telegram delivery run inside the daemon (`nest start`).
 async function main() {
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error', 'warn', 'log'],
   });
-
-  const queue = app.get<Queue<DigestJobData>>(getQueueToken(DIGEST_QUEUE));
-  const connection = parseRedisConnection(process.env.REDIS_URL ?? 'redis://localhost:6379');
-  const events = new QueueEvents(DIGEST_QUEUE, { connection });
-  await events.waitUntilReady();
 
   try {
     if (!process.env.GEMINI_API_KEY) {
       console.error('GEMINI_API_KEY is not set — the pipeline needs it for filter/score/compose.');
       return;
     }
-
     const skipIngest = process.argv.includes('--skip-ingest');
-    const job = await queue.add(
-      'manual',
-      { trigger: 'manual', skipIngest },
-      { removeOnComplete: true, removeOnFail: true },
-    );
-    console.log(`Enqueued digest job ${job.id} (skipIngest=${skipIngest}). Waiting for completion...`);
-
-    const result = await job.waitUntilFinished(events);
+    const pipeline = app.get(DigestPipelineService);
+    const result = await pipeline.run({ trigger: 'script', skipIngest });
     console.log('\nPipeline result:', result);
   } finally {
-    await events.close();
     await app.close();
   }
 }
