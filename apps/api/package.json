@@ -12,14 +12,26 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "dotenv -e ../../.env -- prisma validate",
     "prisma:migrate": "dotenv -e ../../.env -- prisma migrate dev",
-    "prisma:studio": "dotenv -e ../../.env -- prisma studio"
+    "prisma:studio": "dotenv -e ../../.env -- prisma studio",
+    "seed": "dotenv -e ../../.env -- ts-node -T prisma/seed.ts",
+    "smoke:llm": "dotenv -e ../../.env -- ts-node -T src/scripts/smoke-llm.ts",
+    "login": "dotenv -e ../../.env -- ts-node -T src/scripts/login.ts",
+    "login:qr": "dotenv -e ../../.env -- ts-node -T src/scripts/login-qr.ts",
+    "add-channel": "dotenv -e ../../.env -- ts-node -T src/scripts/add-channel.ts",
+    "ingest": "dotenv -e ../../.env -- ts-node -T src/scripts/ingest.ts",
+    "filter": "dotenv -e ../../.env -- ts-node -T src/scripts/filter.ts",
+    "embed": "dotenv -e ../../.env -- ts-node -T src/scripts/embed.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.105.0",
+    "@google/genai": "^2.9.0",
+    "@mtcute/node": "^0.30.1",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@prisma/client": "^6.0.0",
+    "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },

@@ -1,7 +1,8 @@
 // Nexus Digest - Prisma schema
-// M0: bootstrap only. Datasource is wired with the pgvector extension and the
-// `postgresqlExtensions` preview feature so M1 can add the data models
-// (including `Unsupported("vector(768)")` columns) without re-plumbing.
+// Datasource is wired with the pgvector extension. The `Post.embedding` column
+// uses Unsupported("vector(768)") and is read/written via raw SQL ($queryRaw /
+// $executeRaw). The HNSW index for cosine search is added by hand in the
+// migration SQL (Prisma migrate does not generate vector indexes).
 
 generator client {
   provider        = "prisma-client-js"
@@ -14,4 +15,98 @@ datasource db {
   extensions = [vector]
 }
 
-// Data models are intentionally absent in M0 and arrive in M1.
+model Channel {
+  id          String       @id @default(cuid())
+  tgId        BigInt       @unique
+  username    String?      @unique
+  title       String
+  isActive    Boolean      @default(true)
+  userId      String?
+  addedAt     DateTime     @default(now())
+  posts       Post[]
+  ingestState IngestState?
+}
+
+model Post {
+  id          String                      @id @default(cuid())
+  channelId   String
+  channel     Channel                     @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  tgMessageId Int
+  date        DateTime
+  text        String                      @db.Text
+  hasMedia    Boolean                     @default(false)
+  mediaType   String?
+  raw         Json
+  embedding   Unsupported("vector(768)")?
+  adScore     Float?
+  createdAt   DateTime                    @default(now())
+
+  @@unique([channelId, tgMessageId])
+  @@index([channelId, date])
+  @@index([date])
+}
+
+model IngestState {
+  channelId     String    @id
+  channel       Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  lastMessageId Int       @default(0)
+  lastPolledAt  DateTime?
+}
+
+model Digest {
+  id          String       @id @default(cuid())
+  date        DateTime     @db.Date
+  userId      String?
+  model       String?
+  params      Json?
+  costUsd     Decimal      @default(0) @db.Decimal(12, 6)
+  status      String       @default("pending")
+  deliveredAt DateTime?
+  createdAt   DateTime     @default(now())
+  items       DigestItem[]
+  llmCalls    LlmCall[]
+
+  @@index([date])
+}
+
+model DigestItem {
+  id            String   @id @default(cuid())
+  digestId      String
+  digest        Digest   @relation(fields: [digestId], references: [id], onDelete: Cascade)
+  title         String
+  summary       String   @db.Text
+  details       String   @db.Text
+  importance    Float
+  section       String
+  sourceCount   Int      @default(1)
+  sourcePostIds String[] @default([])
+  links         String[] @default([])
+  order         Int      @default(0)
+
+  @@index([digestId])
+}
+
+model LlmCall {
+  id           String   @id @default(cuid())
+  ts           DateTime @default(now())
+  flow         String
+  model        String
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  costUsd      Decimal  @default(0) @db.Decimal(12, 6)
+  digestId     String?
+  digest       Digest?  @relation(fields: [digestId], references: [id], onDelete: SetNull)
+
+  @@index([ts])
+  @@index([digestId])
+}
+
+model Settings {
+  id              String   @id @default("default")
+  userId          String?
+  interestProfile String   @db.Text
+  scheduleCron    String   @default("0 8 * * *")
+  model           String   @default("gemini-2.5-flash-lite")
+  signalBudget    Int      @default(12)
+  updatedAt       DateTime @updatedAt
+}
