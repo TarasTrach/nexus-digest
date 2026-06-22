@@ -6,6 +6,7 @@ import { Queue } from 'bullmq';
 import { Context, Markup, Telegraf } from 'telegraf';
 import { DIGEST_QUEUE, DigestJobData } from '../queue/queue.constants';
 import { ChannelsService } from './channels.service';
+import { DeliveryService } from './delivery.service';
 
 @Update()
 export class BotUpdate {
@@ -18,6 +19,7 @@ export class BotUpdate {
     @InjectQueue(DIGEST_QUEUE) private readonly queue: Queue<DigestJobData>,
     private readonly config: ConfigService,
     private readonly channels: ChannelsService,
+    private readonly delivery: DeliveryService,
   ) {}
 
   private get ownerId(): number {
@@ -50,6 +52,14 @@ export class BotUpdate {
     if (!this.isOwner(ctx)) return;
     const { text, keyboard } = await this.renderChannels();
     await ctx.reply(text, { parse_mode: 'HTML', ...keyboard });
+  }
+
+  @Action(/^di:(.+)$/)
+  async onItemDetails(@Ctx() ctx: Context): Promise<void> {
+    if (!this.isOwner(ctx)) return;
+    const id = (ctx as unknown as { match: RegExpExecArray }).match[1];
+    await ctx.answerCbQuery();
+    await this.delivery.sendItemDetails(id);
   }
 
   @Action('ch:add')
