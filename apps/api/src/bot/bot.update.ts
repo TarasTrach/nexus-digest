@@ -36,6 +36,7 @@ export class BotUpdate {
     await ctx.reply(
       'Привіт! Я твій новинний дайджест.\n\n' +
         '/digest — згенерувати свіжий дайджест\n' +
+        '/app — відкрити Mini App\n' +
         '/channels — керувати каналами',
     );
   }
@@ -45,6 +46,20 @@ export class BotUpdate {
     if (!this.isOwner(ctx)) return;
     await this.queue.add('manual', { trigger: 'command' }, { removeOnComplete: true, removeOnFail: 20 });
     await ctx.reply('Генерую дайджест… (~1-2 хв) Надішлю, щойно буде готово.');
+  }
+
+  @Command('app')
+  async app(@Ctx() ctx: Context): Promise<void> {
+    if (!this.isOwner(ctx)) return;
+    const url = this.config.get<string>('WEBAPP_URL');
+    if (!url) {
+      await ctx.reply('WEBAPP_URL не задано в .env (постав публічний https-URL Mini App).');
+      return;
+    }
+    await ctx.reply(
+      'Відкрити Nexus Digest:',
+      Markup.inlineKeyboard([[Markup.button.webApp('🗞 Відкрити дайджест', url)]]),
+    );
   }
 
   @Command('channels')

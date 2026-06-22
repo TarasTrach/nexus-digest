@@ -8,7 +8,10 @@
   },
   "scripts": {
     "api": "pnpm --filter @nexus/api",
-    "dev": "pnpm --filter @nexus/api start:dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:no-tunnel": "NO_TUNNEL=1 node scripts/dev.mjs",
+    "dev:api": "pnpm --filter @nexus/api start:dev",
+    "dev:miniapp": "pnpm --filter @nexus/miniapp dev",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "infra:up": "docker compose up -d",
