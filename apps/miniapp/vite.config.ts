@@ -14,6 +14,13 @@ export default defineConfig({
     port: 5173,
     // Allow Telegram to load the dev server via these tunnel domains.
     allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.io', '.ngrok.app'],
+    // Proxy API calls to the local Nest daemon → single tunnel, no CORS.
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
+    },
     ...(tunnel ? { hmr: { clientPort: 443, protocol: 'wss' as const } } : {}),
   },
 });
