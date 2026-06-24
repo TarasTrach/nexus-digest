@@ -8,6 +8,7 @@ import { AppRoot } from '@telegram-apps/telegram-ui';
 import '@telegram-apps/telegram-ui/dist/styles.css';
 
 import { initSdk } from './init';
+import { detectAppearance, detectPlatform } from './lib/platform';
 import { App } from './App';
 
 initSdk();
@@ -22,7 +23,7 @@ if (!root) throw new Error('#root not found');
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AppRoot>
+      <AppRoot platform={detectPlatform()} appearance={detectAppearance()}>
         <App />
       </AppRoot>
     </QueryClientProvider>
