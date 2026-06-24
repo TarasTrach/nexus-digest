@@ -32,6 +32,28 @@ export interface DigestDto {
   items: DigestItemDto[];
 }
 
+export interface ChannelDto {
+  id: string;
+  tgId: string;
+  username: string | null;
+  title: string;
+  isActive: boolean;
+  subscribers: number | null;
+  /** base64 data URL of the channel avatar, or null. */
+  avatar: string | null;
+  addedAt: string;
+}
+
+export interface ChannelSearchResultDto {
+  tgId: string;
+  username: string | null;
+  title: string;
+  subscribers: number | null;
+  avatar: string | null;
+  /** Whether this channel is already added. */
+  added: boolean;
+}
+
 /** Lightweight entry for the history list. */
 export interface DigestSummaryDto {
   id: string;

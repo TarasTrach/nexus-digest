@@ -2,9 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TelegrafModule } from 'nestjs-telegraf';
 import { DigestModule } from '../digest/digest.module';
+import { ChannelsModule } from '../channels/channels.module';
 import { BotUpdate } from './bot.update';
 import { DeliveryService } from './delivery.service';
-import { ChannelsService } from './channels.service';
 import { DigestProcessor } from './digest.processor';
 import { DigestScheduler } from './digest.scheduler';
 
@@ -17,7 +17,8 @@ import { DigestScheduler } from './digest.scheduler';
       }),
     }),
     DigestModule,
+    ChannelsModule,
   ],
-  providers: [BotUpdate, DeliveryService, ChannelsService, DigestProcessor, DigestScheduler],
+  providers: [BotUpdate, DeliveryService, DigestProcessor, DigestScheduler],
 })
 export class BotModule {}

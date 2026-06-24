@@ -5,7 +5,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { Context, Markup, Telegraf } from 'telegraf';
 import { DIGEST_QUEUE, DigestJobData } from '../queue/queue.constants';
-import { ChannelsService } from './channels.service';
+import { ChannelsService } from '../channels/channels.service';
 import { DeliveryService } from './delivery.service';
 
 @Update()

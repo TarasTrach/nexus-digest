@@ -22,6 +22,7 @@
     "filter": "dotenv -e ../../.env -- ts-node -T src/scripts/filter.ts",
     "embed": "dotenv -e ../../.env -- ts-node -T src/scripts/embed.ts",
     "analyze": "dotenv -e ../../.env -- ts-node -T src/scripts/analyze.ts",
+    "refresh-channels": "dotenv -e ../../.env -- ts-node -T src/scripts/refresh-channels.ts",
     "digest": "dotenv -e ../../.env -- ts-node -T src/scripts/digest.ts"
   },
   "dependencies": {

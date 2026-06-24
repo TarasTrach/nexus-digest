@@ -21,6 +21,8 @@ model Channel {
   username    String?      @unique
   title       String
   isActive    Boolean      @default(true)
+  subscribers Int?
+  avatar      String?      @db.Text
   userId      String?
   addedAt     DateTime     @default(now())
   posts       Post[]
