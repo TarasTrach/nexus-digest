@@ -3,6 +3,7 @@ import type { Channel } from '@prisma/client';
 import type { Message } from '@mtcute/node';
 import { PrismaService } from '../prisma/prisma.service';
 import { MtprotoClientService } from '../mtproto/mtproto.client.service';
+import { withFloodRetry } from '../mtproto/flood.util';
 import { toJsonSafe } from './json-safe';
 
 export interface IngestResult {
@@ -11,7 +12,10 @@ export interface IngestResult {
   error?: string;
 }
 
-const BACKFILL_MS = 48 * 60 * 60 * 1000;
+// Cold-start depth (first sight of a channel, lastMessageId=0). Aligned to the
+// 24h digest window + a small margin; older posts would be filtered/embedded but
+// never enter the digest, so pulling more is wasted cost.
+const BACKFILL_MS = 26 * 60 * 60 * 1000;
 // Hard safety cap on messages pulled per channel per run.
 const MAX_PER_RUN = 500;
 // Gentle pause between channels to stay friendly with rate limits.
@@ -31,9 +35,16 @@ export class IngestService {
   ) {}
 
   async runAll(): Promise<IngestResult[]> {
-    const channels = await this.prisma.channel.findMany({ where: { isActive: true } });
+    // Global ingest: active channels that are either followed by a user (personal)
+    // or curated into a segment (shared) — otherwise segment-only channels never ingest.
+    const channels = await this.prisma.channel.findMany({
+      where: {
+        isActive: true,
+        OR: [{ followers: { some: { active: true } } }, { segments: { some: { active: true } } }],
+      },
+    });
     if (channels.length === 0) {
-      this.logger.warn('No active channels to ingest. Add one with add-channel.');
+      this.logger.warn('No active followed channels to ingest. Add one with add-channel.');
       return [];
     }
 
@@ -44,7 +55,11 @@ export class IngestService {
     for (const channel of channels) {
       const label = channel.username ? `@${channel.username}` : channel.title;
       try {
-        const added = await this.ingestChannel(channel);
+        // Pause + retry this channel on FLOOD_WAIT instead of skipping it.
+        const added = await withFloodRetry(() => this.ingestChannel(channel), {
+          onWait: (seconds, attempt) =>
+            this.logger.warn(`${label}: FLOOD_WAIT ${seconds}s (attempt ${attempt}); waiting`),
+        });
         results.push({ channel: label, added });
         this.logger.log(`${label}: ${added} new posts`);
       } catch (err) {

@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectBot } from 'nestjs-telegraf';
 import { Markup, Telegraf } from 'telegraf';
 import { PrismaService } from '../prisma/prisma.service';
+import { bt, topicName } from '../i18n/bot.i18n';
 
 const MAX_MESSAGE_LEN = 3800;
 const OVERVIEW_SUMMARY_LEN = 160;
@@ -24,12 +24,7 @@ export class DeliveryService {
   constructor(
     @InjectBot() private readonly bot: Telegraf,
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
   ) {}
-
-  private get userId(): number {
-    return Number(this.config.get<string>('DIGEST_USER_ID'));
-  }
 
   /** Send the compact overview (one message when it fits) with per-item detail buttons. */
   async deliver(digestId: string): Promise<void> {
@@ -42,26 +37,29 @@ export class DeliveryService {
       return;
     }
 
-    const userId = this.userId;
+    const userId = digest.userId ? Number(digest.userId) : null;
     if (!userId) {
-      this.logger.warn('DIGEST_USER_ID is not set; cannot deliver');
+      this.logger.warn(`Digest ${digestId} has no userId; cannot deliver`);
       return;
     }
 
+    const lang = digest.language;
     if (digest.items.length === 0) {
-      await this.bot.telegram.sendMessage(userId, 'Сьогодні новин для дайджесту не знайшлося.');
+      await this.bot.telegram.sendMessage(userId, bt(lang, 'emptyDigest'));
       await this.markDelivered(digestId);
       return;
     }
 
     // Build overview blocks (section header + compact item line).
-    const blocks: string[] = [`🗞 <b>Дайджест</b> · ${digest.items.length} новин\n`];
-    let currentSection = '';
+    const blocks: string[] = [
+      `🗞 <b>${esc(bt(lang, 'digestTitle'))}</b> · ${digest.items.length} ${esc(bt(lang, 'newsWord'))}\n`,
+    ];
+    let currentTopic = '';
     digest.items.forEach((item, i) => {
       let block = '';
-      if (item.section !== currentSection) {
-        currentSection = item.section;
-        block += `\n<b>▌ ${esc(item.section)}</b>\n`;
+      if (item.topicKey !== currentTopic) {
+        currentTopic = item.topicKey;
+        block += `\n<b>▌ ${esc(topicName(lang, item.topicKey))}</b>\n`;
       }
       block += `\n${i + 1}. <b>${esc(item.title)}</b>  📡${item.sourceCount}\n${esc(
         truncate(item.summary, OVERVIEW_SUMMARY_LEN),
@@ -95,17 +93,23 @@ export class DeliveryService {
   }
 
   /** Send the full multi-level details for one item (used by the detail buttons). */
-  async sendItemDetails(itemId: string): Promise<void> {
-    const item = await this.prisma.digestItem.findUnique({ where: { id: itemId } });
+  async sendItemDetails(itemId: string, recipientId: number): Promise<void> {
+    const item = await this.prisma.digestItem.findUnique({
+      where: { id: itemId },
+      include: { digest: { select: { language: true } } },
+    });
     if (!item) return;
 
+    const lang = item.digest.language;
     const links = await this.sourceLinks(item.sourcePostIds);
-    let msg = `<b>${esc(item.title)}</b>\n<i>${esc(item.section)} · 📡 ${item.sourceCount} джерел</i>\n\n`;
+    let msg = `<b>${esc(item.title)}</b>\n<i>${esc(topicName(lang, item.topicKey))} · 📡 ${item.sourceCount} ${esc(
+      bt(lang, 'sourcesWord'),
+    )}</i>\n\n`;
     msg += `${esc(item.summary)}\n`;
     if (item.details) msg += `\n${esc(item.details)}\n`;
     if (links) msg += `\n${links}`;
 
-    await this.bot.telegram.sendMessage(this.userId, truncate(msg, 4096), {
+    await this.bot.telegram.sendMessage(recipientId, truncate(msg, 4096), {
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
     });
@@ -118,14 +122,19 @@ export class DeliveryService {
     });
   }
 
+  // sourcePostIds are persisted best-first (representative, then biggest channels),
+  // so the first few are the strongest confirmations — keep their order.
   private async sourceLinks(sourcePostIds: string[]): Promise<string> {
     if (sourcePostIds.length === 0) return '';
+    const ids = sourcePostIds.slice(0, MAX_SOURCE_LINKS);
     const posts = await this.prisma.post.findMany({
-      where: { id: { in: sourcePostIds.slice(0, MAX_SOURCE_LINKS) } },
-      select: { tgMessageId: true, channel: { select: { username: true } } },
+      where: { id: { in: ids } },
+      select: { id: true, tgMessageId: true, channel: { select: { username: true } } },
     });
-    const links = posts
-      .filter((p) => p.channel.username)
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    const links = ids
+      .map((id) => byId.get(id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p?.channel.username))
       .map((p, i) => `<a href="https://t.me/${p.channel.username}/${p.tgMessageId}">${i + 1}</a>`);
     return links.length ? `🔗 ${links.join(' ')}` : '';
   }

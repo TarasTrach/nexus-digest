@@ -24,7 +24,12 @@ interface LlmVerdict {
 // Process pending posts in pages, looping until none remain (or the safety cap).
 const PAGE_SIZE = 200;
 const SAFETY_CAP = 5000;
-const LLM_BATCH_SIZE = 15;
+// The rules pass is regex-only (no LLM cost), so its cap only guards against a
+// pathological loop — it must comfortably exceed a full cold backlog, otherwise a
+// single run leaves newer posts unscanned (bit us on a 10k backlog: the cap cut
+// mid-window and alarm posts leaked into clustering).
+const RULES_SCAN_CAP = 100_000;
+const LLM_BATCH_SIZE = 20;
 // Truncated text is enough to judge ad/spam/water and keeps token cost low.
 const TEXT_LIMIT = 600;
 
@@ -74,6 +79,47 @@ export class FilterService {
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
   ) {}
+
+  /**
+   * Cheap rules-only pre-filter (no LLM): flag obvious ads/spam/empty so they are
+   * not embedded or clustered. Posts not caught keep adScore = NULL and are judged
+   * later by the per-cluster pass (filter+score after dedup). Cursor-paginated
+   * because non-junk posts remain NULL and would otherwise be re-selected.
+   */
+  async runRules(): Promise<{ scanned: number; junk: number }> {
+    let scanned = 0;
+    let junk = 0;
+    let cursor: string | undefined;
+
+    for (;;) {
+      if (scanned >= RULES_SCAN_CAP) {
+        this.logger.warn(`Rules pre-filter cap (${RULES_SCAN_CAP}) reached; stopping this run.`);
+        break;
+      }
+      const posts = await this.prisma.post.findMany({
+        where: { adScore: null },
+        orderBy: { id: 'asc' },
+        take: PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: { id: true, text: true },
+      });
+      if (posts.length === 0) break;
+
+      for (const post of posts) {
+        const verdict = classifyByRules(post.text);
+        if (verdict) {
+          await this.prisma.post.update({ where: { id: post.id }, data: { adScore: verdict.adScore } });
+          junk++;
+        }
+      }
+      scanned += posts.length;
+      cursor = posts[posts.length - 1].id;
+      if (posts.length < PAGE_SIZE) break;
+    }
+
+    this.logger.log(`Rules pre-filter: scanned ${scanned}, flagged ${junk} junk (rest judged on clusters).`);
+    return { scanned, junk };
+  }
 
   async run(ctx?: LlmContext): Promise<FilterRunResult> {
     let total = 0;

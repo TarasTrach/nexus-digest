@@ -11,6 +11,11 @@ export interface ChannelInfo {
   avatar: string | null;
 }
 
+/** A global channel enriched with the requesting user's per-follow `active` flag. */
+export interface UserChannelView extends Channel {
+  followActive: boolean;
+}
+
 const SEARCH_LIMIT = 6;
 
 @Injectable()
@@ -22,8 +27,32 @@ export class ChannelsService {
     private readonly mtproto: MtprotoClientService,
   ) {}
 
-  list(): Promise<Channel[]> {
-    return this.prisma.channel.findMany({ orderBy: { title: 'asc' } });
+  /** Channels the user follows, each with their per-user `active` flag. */
+  async listForUser(userId: string): Promise<UserChannelView[]> {
+    const rows = await this.prisma.userChannel.findMany({
+      where: { userId },
+      include: { channel: true },
+      orderBy: { channel: { title: 'asc' } },
+    });
+    return rows.map((r) => ({ ...r.channel, followActive: r.active }));
+  }
+
+  /** Active followed channel ids — used to scope the personal pipeline. */
+  async activeChannelIdsForUser(userId: string): Promise<string[]> {
+    const rows = await this.prisma.userChannel.findMany({
+      where: { userId, active: true },
+      select: { channelId: true },
+    });
+    return rows.map((r) => r.channelId);
+  }
+
+  /** tgIds the user already follows (for marking search results as added). */
+  async followedTgIds(userId: string): Promise<Set<string>> {
+    const rows = await this.prisma.userChannel.findMany({
+      where: { userId },
+      select: { channel: { select: { tgId: true } } },
+    });
+    return new Set(rows.map((r) => r.channel.tgId.toString()));
   }
 
   private normalize(input: string): string {
@@ -33,8 +62,13 @@ export class ChannelsService {
       .replace(/^@/, '');
   }
 
-  /** Fetch live info (subscribers + avatar) for a resolvable channel ref (username). */
-  async fetchInfo(ref: string): Promise<ChannelInfo> {
+  /**
+   * Fetch live info for a resolvable channel ref (username). Pass `{ avatar: false }`
+   * to skip the extra avatar download (e.g. bulk import) — subscribers still come
+   * for free from getFullChat.
+   */
+  async fetchInfo(ref: string, opts: { avatar?: boolean } = {}): Promise<ChannelInfo> {
+    const withAvatar = opts.avatar !== false;
     await this.mtproto.ensureStarted();
     const client = this.mtproto.getClient();
     // mtcute's high-level types are heavily generic; access fields defensively.
@@ -51,7 +85,7 @@ export class ChannelsService {
       username: full.username ?? null,
       title: full.title ?? this.normalize(ref),
       subscribers: typeof full.membersCount === 'number' ? full.membersCount : null,
-      avatar: await this.downloadAvatar(full.photo),
+      avatar: withAvatar ? await this.downloadAvatar(full.photo) : null,
     };
   }
 
@@ -68,11 +102,17 @@ export class ChannelsService {
     }
   }
 
-  async addByUsername(input: string): Promise<Channel> {
+  /**
+   * Add (or refresh) a GLOBAL channel (+ its IngestState) without following it for
+   * any user. Pass `{ withAvatar: false }` for fast bulk imports: skips the avatar
+   * download and does not clobber an already-stored avatar on update.
+   */
+  async ensureGlobalChannel(input: string, opts: { withAvatar?: boolean } = {}): Promise<Channel> {
+    const withAvatar = opts.withAvatar !== false;
     const ref = this.normalize(input);
     if (!ref) throw new Error('Порожнє імʼя каналу');
 
-    const info = await this.fetchInfo(ref);
+    const info = await this.fetchInfo(ref, { avatar: withAvatar });
     const channel = await this.prisma.channel.upsert({
       where: { tgId: BigInt(info.tgId) },
       update: {
@@ -80,7 +120,8 @@ export class ChannelsService {
         title: info.title,
         isActive: true,
         subscribers: info.subscribers,
-        avatar: info.avatar,
+        // Only overwrite the avatar when we actually fetched one.
+        ...(withAvatar ? { avatar: info.avatar } : {}),
       },
       create: {
         tgId: BigInt(info.tgId),
@@ -89,13 +130,23 @@ export class ChannelsService {
         isActive: true,
         subscribers: info.subscribers,
         avatar: info.avatar,
-        userId: process.env.DIGEST_USER_ID || null,
       },
     });
     await this.prisma.ingestState.upsert({
       where: { channelId: channel.id },
       update: {},
       create: { channelId: channel.id, lastMessageId: 0 },
+    });
+    return channel;
+  }
+
+  /** Add (or refresh) a global channel and follow it for this user. */
+  async addByUsername(input: string, userId: string): Promise<Channel> {
+    const channel = await this.ensureGlobalChannel(input);
+    await this.prisma.userChannel.upsert({
+      where: { userId_channelId: { userId, channelId: channel.id } },
+      update: { active: true },
+      create: { userId, channelId: channel.id, active: true },
     });
     return channel;
   }
@@ -130,19 +181,37 @@ export class ChannelsService {
     return out;
   }
 
-  async setActive(id: string, isActive: boolean): Promise<Channel | null> {
-    const channel = await this.prisma.channel.findUnique({ where: { id } });
-    if (!channel) return null;
-    return this.prisma.channel.update({ where: { id }, data: { isActive } });
+  /** Set the per-user active flag for a followed channel. */
+  async setActive(channelId: string, active: boolean, userId: string): Promise<UserChannelView | null> {
+    const existing = await this.prisma.userChannel.findUnique({
+      where: { userId_channelId: { userId, channelId } },
+    });
+    if (!existing) return null;
+    const updated = await this.prisma.userChannel.update({
+      where: { userId_channelId: { userId, channelId } },
+      data: { active },
+      include: { channel: true },
+    });
+    return { ...updated.channel, followActive: updated.active };
   }
 
-  async toggle(id: string): Promise<Channel | null> {
-    const channel = await this.prisma.channel.findUnique({ where: { id } });
-    if (!channel) return null;
-    return this.prisma.channel.update({ where: { id }, data: { isActive: !channel.isActive } });
+  async toggle(channelId: string, userId: string): Promise<UserChannelView | null> {
+    const existing = await this.prisma.userChannel.findUnique({
+      where: { userId_channelId: { userId, channelId } },
+    });
+    if (!existing) return null;
+    const updated = await this.prisma.userChannel.update({
+      where: { userId_channelId: { userId, channelId } },
+      data: { active: !existing.active },
+      include: { channel: true },
+    });
+    return { ...updated.channel, followActive: updated.active };
   }
 
-  async remove(id: string): Promise<void> {
-    await this.prisma.channel.delete({ where: { id } }).catch(() => undefined);
+  /** Unfollow: removes the user's follow; the global channel and its posts stay. */
+  async remove(channelId: string, userId: string): Promise<void> {
+    await this.prisma.userChannel
+      .delete({ where: { userId_channelId: { userId, channelId } } })
+      .catch(() => undefined);
   }
 }

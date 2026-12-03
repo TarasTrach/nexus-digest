@@ -1,4 +1,7 @@
 {
   "extends": "./tsconfig.json",
+  // Keep watch output from clearing the terminal (so the dev orchestrator's
+  // startup banner with the resolved ports stays visible).
+  "compilerOptions": { "preserveWatchOutput": true },
   "exclude": ["node_modules", "dist", "test", "**/*spec.ts"]
 }

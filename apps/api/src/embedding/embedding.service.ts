@@ -43,12 +43,13 @@ export class EmbeddingService {
       }
 
       // embedding is an Unsupported("vector") column, so it must be read via raw SQL.
-      // adScore < threshold also excludes not-yet-filtered posts (adScore IS NULL).
+      // Embed posts that aren't obvious junk: adScore NULL (deferred to the cluster
+      // judge) or below the junk threshold; only rules-flagged junk is skipped.
       const rows = await this.prisma.$queryRaw<{ id: string; text: string }[]>`
         SELECT id, text
         FROM "Post"
         WHERE embedding IS NULL
-          AND "adScore" < ${JUNK_THRESHOLD}
+          AND ("adScore" IS NULL OR "adScore" < ${JUNK_THRESHOLD})
           AND char_length(trim(text)) >= ${MIN_TEXT_LEN}
         ORDER BY date DESC
         LIMIT ${PAGE_SIZE}

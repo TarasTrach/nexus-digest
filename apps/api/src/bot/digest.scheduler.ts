@@ -33,15 +33,34 @@ export class DigestScheduler implements OnModuleInit {
     // Enabled: remove any existing schedulers to avoid duplicates, then (re)register.
     await this.clearSchedulers();
 
-    const settings = await this.prisma.settings.findUnique({ where: { id: 'default' } });
-    const cron = settings?.scheduleCron ?? process.env.DIGEST_CRON ?? '0 8 * * *';
+    const appSettings = await this.prisma.appSettings.findUnique({ where: { id: 'default' } });
+    const defaultCron = appSettings?.scheduleCron ?? process.env.DIGEST_CRON ?? '0 8 * * *';
 
+    // Shared segment batch: one daily cycle (prepare + national digests per active
+    // country/language). Runs even with no personal users so free/regional are served.
     await this.queue.add(
-      'scheduled',
-      { trigger: 'cron' },
-      { repeat: { pattern: cron }, removeOnComplete: 50, removeOnFail: 50 },
+      'segment-cycle',
+      { kind: 'segment-cycle', trigger: 'cron' },
+      { repeat: { pattern: defaultCron }, removeOnComplete: 20, removeOnFail: 20 },
     );
-    this.logger.log(`Daily digest scheduled with cron "${cron}"`);
+    this.logger.log(`Scheduled segment cycle with cron "${defaultCron}"`);
+
+    // Personal-tier users each get their own scheduled personal pipeline.
+    const users = await this.prisma.user.findMany({ where: { tier: 'personal' } });
+    if (users.length === 0) {
+      this.logger.log('No personal-tier users to schedule digests for.');
+      return;
+    }
+
+    for (const user of users) {
+      const cron = user.scheduleCron ?? defaultCron;
+      await this.queue.add(
+        `scheduled:${user.id}`,
+        { kind: 'personal', trigger: 'cron', userId: user.id },
+        { repeat: { pattern: cron }, removeOnComplete: 50, removeOnFail: 50 },
+      );
+      this.logger.log(`Scheduled digest for user ${user.id} with cron "${cron}"`);
+    }
   }
 
   private async clearSchedulers(): Promise<void> {

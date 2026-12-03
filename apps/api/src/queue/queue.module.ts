@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
-import { DIGEST_QUEUE, parseRedisConnection } from './queue.constants';
+import { CHANNEL_IMPORT_QUEUE, DIGEST_QUEUE, parseRedisConnection } from './queue.constants';
 
 @Global()
 @Module({
@@ -15,6 +15,7 @@ import { DIGEST_QUEUE, parseRedisConnection } from './queue.constants';
       }),
     }),
     BullModule.registerQueue({ name: DIGEST_QUEUE }),
+    BullModule.registerQueue({ name: CHANNEL_IMPORT_QUEUE }),
   ],
   exports: [BullModule],
 })

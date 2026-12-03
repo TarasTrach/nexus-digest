@@ -23,11 +23,21 @@
     "embed": "dotenv -e ../../.env -- ts-node -T src/scripts/embed.ts",
     "analyze": "dotenv -e ../../.env -- ts-node -T src/scripts/analyze.ts",
     "refresh-channels": "dotenv -e ../../.env -- ts-node -T src/scripts/refresh-channels.ts",
-    "digest": "dotenv -e ../../.env -- ts-node -T src/scripts/digest.ts"
+    "digest": "dotenv -e ../../.env -- ts-node -T src/scripts/digest.ts",
+    "segment-channels": "dotenv -e ../../.env -- ts-node -T src/scripts/segment-channels.ts",
+    "segment-digest": "dotenv -e ../../.env -- ts-node -T src/scripts/segment-digest.ts",
+    "recompute-digest": "dotenv -e ../../.env -- ts-node -T src/scripts/recompute-digest.ts",
+    "enqueue-cycle": "dotenv -e ../../.env -- ts-node -T src/scripts/enqueue-cycle.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "mcp": "dotenv -e ../../.env -- ts-node -T src/mcp/server.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.105.0",
+    "@aws-sdk/client-s3": "^3.1077.0",
+    "@aws-sdk/lib-storage": "^3.1077.0",
     "@google/genai": "^2.9.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@mtcute/node": "^0.30.1",
     "@nestjs/bullmq": "^11.0.4",
     "@nestjs/common": "^11.0.0",
@@ -42,7 +52,8 @@
     "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "telegraf": "^4.16.3"
+    "telegraf": "^4.16.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
@@ -61,6 +72,7 @@
     "ts-loader": "^9.5.1",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "vitest": "^5.1.2"
   }
 }

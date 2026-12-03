@@ -14,9 +14,14 @@ async function main() {
       console.error('GEMINI_API_KEY is not set — the pipeline needs it for filter/score/compose.');
       return;
     }
+    const userId = process.env.DIGEST_USER_ID;
+    if (!userId) {
+      console.error('DIGEST_USER_ID is not set — the personal pipeline needs a target user.');
+      return;
+    }
     const skipIngest = process.argv.includes('--skip-ingest');
     const pipeline = app.get(DigestPipelineService);
-    const result = await pipeline.run({ trigger: 'script', skipIngest });
+    const result = await pipeline.run({ trigger: 'script', skipIngest, userId });
     console.log('\nPipeline result:', result);
   } finally {
     await app.close();
