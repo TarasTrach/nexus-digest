@@ -15,6 +15,8 @@ export interface ModelSpec {
   outputPerMTok: number;
   /** Embedding dimensionality (embedding models only). */
   dim?: number;
+  /** On persistent overload (503) / rate-limit, escalate chat calls to this model id. */
+  fallback?: string;
 }
 
 // Prices verified Jun 2026. Update here when provider pricing changes.
@@ -26,6 +28,16 @@ export const MODEL_CATALOG: Record<string, ModelSpec> = {
     kind: 'chat',
     inputPerMTok: 0.1,
     outputPerMTok: 0.4,
+    // flash-lite overloads (503) often; escalate to the higher-capacity flash.
+    fallback: 'gemini-2.5-flash',
+  },
+  'gemini-2.5-flash': {
+    id: 'gemini-2.5-flash',
+    provider: 'gemini',
+    apiModel: 'gemini-2.5-flash',
+    kind: 'chat',
+    inputPerMTok: 0.3,
+    outputPerMTok: 2.5,
   },
   'gemini-3.1-flash-lite': {
     id: 'gemini-3.1-flash-lite',

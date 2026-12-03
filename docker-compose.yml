@@ -31,6 +31,40 @@ services:
       timeout: 5s
       retries: 10
 
+  # S3-compatible object storage for digest media (photos/videos). Local dev only;
+  # in production point the app's S3_ENDPOINT at the self-hosted bucket instead.
+  minio:
+    image: minio/minio:latest
+    container_name: nexus-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: nexus
+      MINIO_ROOT_PASSWORD: nexus-secret
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # web console
+    volumes:
+      - nexus-minio-data:/data
+
+  # One-shot: create the media bucket and a 7-day auto-expiry rule on the digest
+  # media prefix, then exit. Idempotent, so it is safe to re-run on every `up`.
+  minio-init:
+    image: minio/mc:latest
+    container_name: nexus-minio-init
+    depends_on:
+      - minio
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        until mc alias set local http://minio:9000 nexus nexus-secret; do echo 'waiting for minio'; sleep 1; done
+        mc mb --ignore-existing local/nexus-media
+        mc ilm rule add local/nexus-media --expire-days 7 --prefix 'digest-media/' 2>/dev/null \
+          || mc ilm add --expiry-days 7 local/nexus-media/digest-media/ 2>/dev/null || true
+        echo 'minio init done'
+
 volumes:
   nexus-db-data:
   nexus-redis-data:
+  nexus-minio-data:

@@ -1,39 +1,72 @@
-import { Caption, List, Placeholder, Section, Skeleton, Subheadline } from '@telegram-apps/telegram-ui';
+import { Caption, Placeholder, Skeleton } from '@telegram-apps/telegram-ui';
 import type { DigestItemDto } from '@nexus/shared';
 import { useLatestDigest } from '../api/queries';
 import { DigestItemCard } from '../components/DigestItemCard';
 import { formatDate } from '../lib/format';
+import { useI18n, useTopicName } from '../i18n';
 
-function groupBySection(items: DigestItemDto[]): { section: string; items: DigestItemDto[] }[] {
-  const groups: { section: string; items: DigestItemDto[] }[] = [];
+const PAGE_BG = 'var(--tgui--secondary_bg_color)';
+const CARD_BG = 'var(--tgui--section_bg_color, rgba(255,255,255,0.035))';
+
+function groupByTopic(items: DigestItemDto[]): { topicKey: string; items: DigestItemDto[] }[] {
+  const groups: { topicKey: string; items: DigestItemDto[] }[] = [];
   for (const item of items) {
     const last = groups[groups.length - 1];
-    if (last && last.section === item.section) last.items.push(item);
-    else groups.push({ section: item.section, items: [item] });
+    if (last && last.topicKey === item.topicKey) last.items.push(item);
+    else groups.push({ topicKey: item.topicKey, items: [item] });
   }
   return groups;
 }
 
+function SectionHeader({ title }: { title: string }) {
+  return (
+    <div style={{ padding: '18px 4px 10px' }}>
+      <Caption
+        level="2"
+        style={{
+          textTransform: 'uppercase',
+          letterSpacing: '0.09em',
+          fontWeight: 600,
+          color: 'var(--tgui--hint_color)',
+        }}
+      >
+        {title}
+      </Caption>
+    </div>
+  );
+}
+
 function LoadingState() {
   return (
-    <List>
-      <div style={{ padding: '14px 22px 6px' }}>
-        <Skeleton visible style={{ width: 160, height: 20, borderRadius: 6 }} />
-      </div>
-      <Section>
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} style={{ padding: '12px 22px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <Skeleton visible style={{ width: '85%', height: 16, borderRadius: 6 }} />
-            <Skeleton visible style={{ width: '60%', height: 12, borderRadius: 6 }} />
-          </div>
-        ))}
-      </Section>
-    </List>
+    <div style={{ minHeight: '100vh', background: PAGE_BG, padding: '16px 16px calc(88px + var(--app-safe-bottom))' }}>
+      <Skeleton visible style={{ width: 140, height: 13, borderRadius: 6 }} />
+      <div style={{ height: 20 }} />
+      {[0, 1, 2].map((i) => (
+        <div
+          key={i}
+          style={{
+            marginBottom: 12,
+            borderRadius: 16,
+            padding: 16,
+            border: '1px solid rgba(255,255,255,0.07)',
+            background: CARD_BG,
+          }}
+        >
+          <Skeleton visible style={{ width: '85%', height: 16, borderRadius: 6 }} />
+          <div style={{ height: 8 }} />
+          <Skeleton visible style={{ width: '60%', height: 12, borderRadius: 6 }} />
+          <div style={{ height: 18 }} />
+          <Skeleton visible style={{ width: 84, height: 10, borderRadius: 6 }} />
+        </div>
+      ))}
+    </div>
   );
 }
 
 export function DigestScreen() {
   const { data, isLoading, error } = useLatestDigest();
+  const { t, lang } = useI18n();
+  const topicName = useTopicName();
 
   if (isLoading) return <LoadingState />;
 
@@ -41,8 +74,8 @@ export function DigestScreen() {
     const empty = error.status === 404;
     return (
       <Placeholder
-        header={empty ? 'Ще немає дайджесту' : 'Не вдалося завантажити'}
-        description={empty ? 'Згенеруй його командою /digest у боті' : error.message}
+        header={empty ? t('digest.emptyTitle') : t('digest.errorTitle')}
+        description={empty ? t('digest.emptyDesc') : error.message}
       >
         <div style={{ fontSize: 56 }}>{empty ? '🗞' : '⚠️'}</div>
       </Placeholder>
@@ -50,25 +83,26 @@ export function DigestScreen() {
   }
 
   if (!data) return null;
-  const groups = groupBySection(data.items);
+  const groups = groupByTopic(data.items);
 
   return (
-    <List style={{ paddingBottom: 24 }}>
-      <div style={{ padding: '14px 22px 2px', display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Subheadline level="1" weight="1">
-          🗞 Дайджест
-        </Subheadline>
+    <div style={{ minHeight: '100vh', background: PAGE_BG, paddingBottom: 'calc(88px + var(--app-safe-bottom))' }}>
+      <div style={{ padding: '14px 20px 2px' }}>
         <Caption style={{ color: 'var(--tgui--hint_color)' }}>
-          {formatDate(data.date)} · {data.itemCount} новин
+          {t('digest.meta', { date: formatDate(data.date, lang), count: data.itemCount })}
         </Caption>
       </div>
+
       {groups.map((g) => (
-        <Section key={g.section} header={g.section}>
-          {g.items.map((item) => (
-            <DigestItemCard key={item.id} item={item} />
-          ))}
-        </Section>
+        <section key={g.topicKey} style={{ padding: '0 16px' }}>
+          <SectionHeader title={topicName(g.topicKey)} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {g.items.map((item) => (
+              <DigestItemCard key={item.id} item={item} />
+            ))}
+          </div>
+        </section>
       ))}
-    </List>
+    </div>
   );
 }

@@ -1,8 +1,12 @@
-// Nexus Digest - Prisma schema
+// Nexus Digest - Prisma schema (commercial multi-tenant foundation).
 // Datasource is wired with the pgvector extension. The `Post.embedding` column
 // uses Unsupported("vector(768)") and is read/written via raw SQL ($queryRaw /
 // $executeRaw). The HNSW index for cosine search is added by hand in the
 // migration SQL (Prisma migrate does not generate vector indexes).
+//
+// Stage 1 note: several models (Segment, SegmentChannel, Topic, UserInterest,
+// CostDaily) are foundation-only — the schema exists but the segment/lazy-reuse,
+// interest-quiz and cost-rollup logic land in later stages.
 
 generator client {
   provider        = "prisma-client-js"
@@ -15,18 +19,76 @@ datasource db {
   extensions = [vector]
 }
 
+// --- Users & geography ---------------------------------------------------
+
+model User {
+  id              String         @id // Telegram user id (stringified)
+  language        String         @default("uk") // uk | en — chosen UI + digest language
+  country         String? // -> Country.code; null until onboarded
+  tier            String? // free | regional | personal; null until onboarded
+  cityKey         String?
+  scheduleCron    String?
+  timezone        String?
+  onboardedAt     DateTime? // null = onboarding not completed
+  // Telegram profile snapshot (refreshed on every /start and Mini App request).
+  firstName             String?
+  lastName              String?
+  username              String?
+  languageCode          String? // raw Telegram IETF code (e.g. "uk-UA", "ru"); drives language-step skip
+  isPremium             Boolean  @default(false)
+  addedToAttachmentMenu Boolean  @default(false)
+  isBot                 Boolean  @default(false)
+  photoUrl              String?  @db.Text
+  allowsWriteToPm       Boolean  @default(false)
+  lastSeenAt            DateTime? // updated on each interaction; createdAt = first seen
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  countryRef      Country?       @relation(fields: [country], references: [code])
+  channels        UserChannel[]
+  interests       UserInterest[]
+  digests         Digest[]
+  personalRanks   PersonalRank[]
+
+  @@index([tier])
+}
+
+model Country {
+  code            String    @id // 'UA'
+  title           String
+  defaultLanguage String
+  isActive        Boolean   @default(true)
+  users           User[]
+  segments        Segment[]
+}
+
+// --- Channels (global) & content ----------------------------------------
+
 model Channel {
-  id          String       @id @default(cuid())
-  tgId        BigInt       @unique
-  username    String?      @unique
+  id          String           @id @default(cuid())
+  tgId        BigInt           @unique
+  username    String?          @unique
   title       String
-  isActive    Boolean      @default(true)
+  isActive    Boolean          @default(true)
   subscribers Int?
-  avatar      String?      @db.Text
-  userId      String?
-  addedAt     DateTime     @default(now())
+  avatar      String?          @db.Text
+  addedAt     DateTime         @default(now())
   posts       Post[]
   ingestState IngestState?
+  followers   UserChannel[]
+  segments    SegmentChannel[]
+}
+
+// Per-user follow of a global channel (drives the personal pipeline).
+model UserChannel {
+  userId    String
+  channelId String
+  active    Boolean  @default(true)
+  addedAt   DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@id([userId, channelId])
+  @@index([channelId])
 }
 
 model Post {
@@ -55,20 +117,84 @@ model IngestState {
   lastPolledAt  DateTime?
 }
 
+// --- Segments (foundation only) -----------------------------------------
+
+model Segment {
+  id          String           @id @default(cuid())
+  type        String // national | city
+  countryCode String
+  cityKey     String?
+  title       String
+  country     Country          @relation(fields: [countryCode], references: [code], onDelete: Cascade)
+  channels    SegmentChannel[]
+
+  @@unique([countryCode, type, cityKey])
+  @@index([countryCode])
+}
+
+model SegmentChannel {
+  segmentId String
+  channelId String
+  // Per-segment toggle: only active channels feed the segment digest.
+  active    Boolean @default(true)
+  segment   Segment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@id([segmentId, channelId])
+  @@index([channelId])
+}
+
+// --- Interests (foundation only) ----------------------------------------
+
+// Fixed, language-neutral topic taxonomy shared by the (future) interest quiz
+// and scoring. Display titles are localized on render.
+model Topic {
+  key       String         @id // politics, war, crypto, sports, tech, ...
+  title     String // dev/fallback label
+  order     Int            @default(0)
+  isActive  Boolean        @default(true)
+  interests UserInterest[]
+}
+
+model UserInterest {
+  userId   String
+  topicKey String
+  stance   String   @default("like") // like | dislike | neutral
+  weight   Float?
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic    Topic    @relation(fields: [topicKey], references: [key], onDelete: Cascade)
+
+  @@id([userId, topicKey])
+  @@index([topicKey])
+}
+
+// --- Digests & cost ------------------------------------------------------
+
 model Digest {
   id          String       @id @default(cuid())
+  kind        String       @default("personal") // personal | segment
   date        DateTime     @db.Date
+  language    String       @default("uk")
   userId      String?
+  segmentId   String?
   model       String?
   params      Json?
   costUsd     Decimal      @default(0) @db.Decimal(12, 6)
   status      String       @default("pending")
   deliveredAt DateTime?
   createdAt   DateTime     @default(now())
+  user        User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   items       DigestItem[]
   llmCalls    LlmCall[]
+  personalRanks PersonalRank[]
+  clusterScores ClusterScore[]
 
+  // Reuse identity for shared (segment) digests: one per (segment, language, date).
+  // Personal digests have segmentId = null; NULLs are distinct in Postgres, so they
+  // are not constrained by this index.
+  @@unique([segmentId, language, date])
   @@index([date])
+  @@index([userId, createdAt])
 }
 
 model DigestItem {
@@ -79,36 +205,119 @@ model DigestItem {
   summary       String   @db.Text
   details       String   @db.Text
   importance    Float
-  section       String
+  topicKey      String   @default("other") // language-neutral Topic.key; rendered localized
   sourceCount   Int      @default(1)
   sourcePostIds String[] @default([])
   links         String[] @default([])
+  // One representative media (photo/video) picked from a source post and stored in
+  // S3 (mediaKey = object key). Filled post-compose; null when no source had usable
+  // media. The sensitive-blur flag is derived from topicKey at render, not stored.
+  mediaKey       String?
+  mediaType      String? // photo | video
+  mediaMime      String?
+  mediaSourceUrl String? // t.me link of the source post the media came from
+  mediaPosterKey String? // S3 key of a video's preview frame (poster); null for photos
   order         Int      @default(0)
 
   @@index([digestId])
+}
+
+// Per-run snapshot of every scored cluster — the selection funnel's input, persisted
+// so audits query SQL instead of stdout rank-logs, and so a later run of the same
+// story (recompute of a window, or a continuation) can look up its prior score for
+// cross-run smoothing. The identity vector is NOT duplicated here: match candidates
+// join Post.embedding via representativePostId (RepeatGuard pattern).
+model ClusterScore {
+  id                   String   @id @default(cuid())
+  digestId             String
+  digest               Digest   @relation(fields: [digestId], references: [id], onDelete: Cascade)
+  runId                String // one scoring invocation; a digest accumulates runs across recomputes
+  segmentId            String? // denormalized scope for cross-run prior lookup
+  userId               String?
+  representativePostId String // medoid; no FK on purpose (resilient to future Post pruning)
+  postIds              String[] @default([])
+  sourceCount          Int
+  topicKey             String
+  adScore              Float
+  importanceRaw        Float // this run's own score (capped + gray-zone-stabilized)
+  importance           Float // after cross-run smoothing (= importanceRaw when no prior matches)
+  selectionScore       Float // importance + capped source bonus — exactly what selection ranks by
+  priorScoreId         String? // matched prior row (null = fresh story)
+  matchSim             Float? // cosine to the matched prior's representative embedding
+  createdAt            DateTime @default(now())
+
+  @@index([digestId, runId])
+  @@index([segmentId, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model LlmCall {
   id           String   @id @default(cuid())
   ts           DateTime @default(now())
   flow         String
+  kind         String?
   model        String
   inputTokens  Int      @default(0)
   outputTokens Int      @default(0)
   costUsd      Decimal  @default(0) @db.Decimal(12, 6)
   digestId     String?
+  userId       String?
+  segmentId    String?
+  language     String?
   digest       Digest?  @relation(fields: [digestId], references: [id], onDelete: SetNull)
 
   @@index([ts])
   @@index([digestId])
+  @@index([userId, ts])
 }
 
-model Settings {
-  id              String   @id @default("default")
-  userId          String?
-  interestProfile String?  @db.Text
-  scheduleCron    String   @default("0 8 * * *")
-  model           String   @default("gemini-2.5-flash-lite")
-  signalBudget    Int      @default(12)
-  updatedAt       DateTime @updatedAt
+// Daily cost rollup (foundation only — populated by a later stage).
+model CostDaily {
+  id           String   @id @default(cuid())
+  date         DateTime @db.Date
+  kind         String
+  flow         String
+  model        String
+  segmentId    String?
+  language     String?
+  costUsd      Decimal  @default(0) @db.Decimal(12, 6)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+
+  @@unique([date, kind, flow, model, segmentId, language])
+  @@index([date])
+}
+
+// Cached per-user AI rerank overlay over a source digest (shared national or the
+// user's own personal digest). Avoids an LLM call on every read; invalidated by a
+// new source digest (new id) or an interest change (deleted on setInterests).
+model PersonalRank {
+  userId         String
+  sourceDigestId String
+  orderedItemIds String[] @default([]) // DigestItem ids, in display order
+  hiddenItemIds  String[] @default([])
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceDigest   Digest   @relation(fields: [sourceDigestId], references: [id], onDelete: Cascade)
+
+  @@id([userId, sourceDigestId])
+  @@index([sourceDigestId])
+}
+
+// Global defaults (per-user overrides live on User).
+model AppSettings {
+  id           String   @id @default("default")
+  model        String   @default("gemini-2.5-flash-lite")
+  // Dynamic digest length: include clusters whose selectionScore clears qualityThreshold,
+  // bounded to [minItems, maxItems]. maxItems is signalBudget (personal) / bufferSize
+  // (segment); minItems back-fills a too-thin day so the digest is never near-empty.
+  // Kept moderately low on purpose: LLM importance is quantized and varies run-to-run,
+  // so near the bar maxItems (rank-based trim), not the gate, should decide.
+  qualityThreshold Float @default(0.75)
+  minItems     Int      @default(12)
+  signalBudget Int      @default(30)
+  bufferSize   Int      @default(50)
+  scheduleCron String   @default("0 8 * * *")
+  updatedAt    DateTime @updatedAt
 }

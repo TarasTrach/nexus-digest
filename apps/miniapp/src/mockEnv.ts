@@ -28,6 +28,8 @@ if (import.meta.env.DEV && !isInsideTelegram()) {
   const initDataRaw = new URLSearchParams([
     ['user', JSON.stringify({ id: 1, first_name: 'Dev', username: 'dev', language_code: 'uk' })],
     ['auth_date', Math.floor(Date.now() / 1000).toString()],
+    // transformers 2.x requires the signature field in init data; any value works for the mock.
+    ['signature', 'dev-mock-signature'],
     ['hash', 'dev-mock-hash'],
   ]).toString();
 

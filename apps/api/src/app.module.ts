@@ -11,7 +11,9 @@ import { DedupModule } from './dedup/dedup.module';
 import { ScoreModule } from './score/score.module';
 import { QueueModule } from './queue/queue.module';
 import { DigestModule } from './digest/digest.module';
+import { MediaModule } from './media/media.module';
 import { HttpApiModule } from './http/http-api.module';
+import { AdminModule } from './admin/admin.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -30,7 +32,9 @@ import { HealthController } from './health.controller';
     ScoreModule,
     QueueModule,
     DigestModule,
+    MediaModule,
     HttpApiModule,
+    AdminModule,
   ],
   controllers: [HealthController],
 })

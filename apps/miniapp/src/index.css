@@ -1,0 +1,27 @@
+/* Make the app fill the Mini App viewport edge-to-edge. Telegram UI defines its
+   theme variables on the AppRoot element (not on html/body) and does not reset
+   the default body margin, which otherwise leaves a mismatched frame around the
+   app. The dark fallback only shows for a frame before the theme is applied. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--tg-theme-secondary-bg-color, #0f0f0f);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Device safe-area at the bottom (home indicator). Telegram exposes it through
+   the SDK (viewport.bindCssVars) and/or CSS env(); use whichever is larger so
+   the bottom tab bar never sits under the home indicator. */
+:root {
+  --app-safe-bottom: max(
+    env(safe-area-inset-bottom, 0px),
+    var(--tg-viewport-safe-area-inset-bottom, 0px)
+  );
+}

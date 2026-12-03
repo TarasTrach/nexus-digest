@@ -1,6 +1,6 @@
 export type Provider = 'gemini' | 'anthropic';
 
-export type LlmFlow = 'filter' | 'score' | 'compose' | 'embed' | 'smoke';
+export type LlmFlow = 'filter' | 'score' | 'compose' | 'embed' | 'smoke' | 'personalize' | 'dedupe' | 'review';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -41,9 +41,16 @@ export interface EmbedResponse {
   model: string;
 }
 
+/** Cost-attribution bucket for an LLM call. */
+export type LlmKind = 'ingest' | 'segment' | 'personal' | 'personalize';
+
 /** Optional context threaded through calls to attribute cost to a digest run. */
 export interface LlmContext {
   digestId?: string;
+  userId?: string;
+  segmentId?: string;
+  language?: string;
+  kind?: LlmKind;
 }
 
 export interface ChatProvider {

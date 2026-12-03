@@ -10,12 +10,34 @@
 
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_PATH = join(ROOT, '.env');
 const NO_TUNNEL = !!process.env.NO_TUNNEL;
+
+// Probe a single port: resolves true if nothing is listening on it.
+function isPortFree(port) {
+  return new Promise((resolve) => {
+    const srv = createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, '0.0.0.0');
+  });
+}
+
+// Pick the first free port at/after `preferred`, skipping ones we've already
+// handed out this run (probe sockets are released immediately, so without this
+// two services could be assigned the same not-yet-bound port).
+async function findFreePort(preferred, exclude = new Set(), attempts = 50) {
+  for (let p = preferred; p < preferred + attempts; p++) {
+    if (exclude.has(p)) continue;
+    if (await isPortFree(p)) return p;
+  }
+  return preferred;
+}
 
 const children = [];
 let shuttingDown = false;
@@ -64,6 +86,12 @@ function setEnvVar(key, value) {
   writeFileSync(ENV_PATH, content);
 }
 
+function getEnvVar(key) {
+  if (!existsSync(ENV_PATH)) return undefined;
+  const m = readFileSync(ENV_PATH, 'utf8').match(new RegExp(`^${key}=(.*)$`, 'm'));
+  return m ? m[1].trim() : undefined;
+}
+
 function dockerUp() {
   return new Promise((resolve) => {
     log('infra', 'docker compose up -d …');
@@ -76,16 +104,20 @@ function dockerUp() {
   });
 }
 
-function startTunnel() {
+function startTunnel(vitePort) {
   return new Promise((resolve) => {
     log('tunnel', 'starting cloudflared…');
-    const child = spawn('cloudflared', ['tunnel', '--url', 'http://localhost:5173'], { cwd: ROOT });
+    const child = spawn('cloudflared', ['tunnel', '--url', `http://localhost:${vitePort}`], {
+      cwd: ROOT,
+    });
     children.push({ name: 'tunnel', child });
     let resolved = false;
     const onData = (chunk) => {
       const text = chunk.toString();
       for (const l of text.split('\n')) if (l.trim()) log('tunnel', l.trim());
-      const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+      // Skip cloudflared's registration host (api.trycloudflare.com); capture the
+      // real quick-tunnel URL (https://<random-words>.trycloudflare.com).
+      const m = text.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
       if (m && !resolved) {
         resolved = true;
         resolve(m[0]);
@@ -109,21 +141,100 @@ function startTunnel() {
   });
 }
 
+// Stable named Cloudflare tunnel (requires one-time `cloudflared login` + `tunnel
+// create` + `tunnel route dns`). The public hostname is fixed, so WEBAPP_URL is
+// read from .env rather than parsed from output.
+function startNamedTunnel(name, vitePort) {
+  log('tunnel', `starting cloudflared named tunnel "${name}"…`);
+  const child = spawn('cloudflared', ['tunnel', 'run', '--url', `http://localhost:${vitePort}`, name], {
+    cwd: ROOT,
+  });
+  children.push({ name: 'tunnel', child });
+  const pipe = (stream) => {
+    let buf = '';
+    stream.on('data', (chunk) => {
+      buf += chunk.toString();
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const l of lines) if (l.trim()) log('tunnel', l.trim());
+    });
+  };
+  if (child.stdout) pipe(child.stdout);
+  if (child.stderr) pipe(child.stderr);
+  child.on('error', () => log('tunnel', 'cloudflared not available — install it or run with NO_TUNNEL=1'));
+}
+
 async function main() {
   await dockerUp();
 
+  // Resolve free ports up front so the API, the Vite proxy target, and the tunnel
+  // all agree — and so running other projects in parallel never clashes.
+  const chosen = new Set();
+  const apiPort = await findFreePort(Number(process.env.PORT) || 3000, chosen);
+  chosen.add(apiPort);
+  const vitePort = await findFreePort(Number(process.env.MINIAPP_PORT) || 5173, chosen);
+  chosen.add(vitePort);
+  const adminPort = await findFreePort(Number(process.env.ADMIN_PORT) || 5174, chosen);
+  chosen.add(adminPort);
+  log('dev', `ports: api=${apiPort}, miniapp=${vitePort}, admin=${adminPort}`);
+  // Persist the API port so a standalone `pnpm dev:admin` proxies to the right daemon.
+  setEnvVar('API_PORT', String(apiPort));
+
+  const namedTunnel = getEnvVar('CF_TUNNEL_NAME');
+
   if (!NO_TUNNEL) {
-    const url = await startTunnel();
-    if (url) {
-      setEnvVar('WEBAPP_URL', url);
-      log('dev', `WEBAPP_URL=${url} (written to .env; use /app in the bot)`);
+    if (namedTunnel) {
+      // Stable named tunnel: WEBAPP_URL is a fixed hostname kept in .env.
+      startNamedTunnel(namedTunnel, vitePort);
+      const webapp = getEnvVar('WEBAPP_URL');
+      if (webapp) {
+        log('dev', `named tunnel "${namedTunnel}" → ${webapp} (use /app in the bot)`);
+      } else {
+        log('dev', `named tunnel "${namedTunnel}" running — set WEBAPP_URL to its hostname in .env`);
+      }
     } else {
-      log('dev', 'no tunnel URL — continuing without it');
+      const url = await startTunnel(vitePort);
+      if (url) {
+        setEnvVar('WEBAPP_URL', url);
+        log('dev', `WEBAPP_URL=${url} (written to .env; use /app in the bot)`);
+      } else {
+        // Tunnel failed: clear WEBAPP_URL so the bot's /app reports "not set" instead
+        // of opening a stale/invalid URL (which makes the Mini App load forever).
+        setEnvVar('WEBAPP_URL', '');
+        log('dev', 'tunnel failed — cleared WEBAPP_URL. Retry pnpm dev, or use pnpm dev:no-tunnel + browser.');
+      }
     }
   }
 
-  run('api', 'pnpm', ['--filter', '@nexus/api', 'start:dev']);
-  run('miniapp', 'pnpm', ['--filter', '@nexus/miniapp', NO_TUNNEL ? 'dev' : 'dev:tunnel']);
+  // Pass the resolved WEBAPP_URL host + ports to the children so API (PORT), the Vite
+  // dev server (MINIAPP_PORT), and its /api proxy target (API_PORT) all line up.
+  const webappUrl = getEnvVar('WEBAPP_URL') || '';
+  run('api', 'pnpm', ['--filter', '@nexus/api', 'start:dev'], {
+    env: { ...process.env, PORT: String(apiPort) },
+  });
+  run('miniapp', 'pnpm', ['--filter', '@nexus/miniapp', NO_TUNNEL ? 'dev' : 'dev:tunnel'], {
+    env: {
+      ...process.env,
+      WEBAPP_URL: webappUrl,
+      MINIAPP_PORT: String(vitePort),
+      API_PORT: String(apiPort),
+    },
+  });
+  // Admin (desktop web, no tunnel): proxies /admin to the API daemon.
+  run('admin', 'pnpm', ['--filter', '@nexus/admin', 'dev'], {
+    env: { ...process.env, ADMIN_PORT: String(adminPort), API_PORT: String(apiPort) },
+  });
+
+  // Re-print a concise banner once the noisy startup settles, so the URLs stay
+  // easy to find even if a child floods the terminal.
+  setTimeout(() => {
+    if (shuttingDown) return;
+    log('dev', '──────────── nexus dev ────────────');
+    log('dev', `API      : http://localhost:${apiPort}`);
+    log('dev', `Mini App : http://localhost:${vitePort}${webappUrl ? `  (tunnel: ${webappUrl})` : ''}`);
+    log('dev', `Admin    : http://localhost:${adminPort}`);
+    log('dev', '───────────────────────────────────');
+  }, 5000);
 }
 
 main().catch((err) => {

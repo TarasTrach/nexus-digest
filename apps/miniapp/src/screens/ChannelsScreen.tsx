@@ -19,6 +19,7 @@ import {
   useSetChannelActive,
 } from '../api/queries';
 import { formatCount } from '../lib/format';
+import { useI18n } from '../i18n';
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -34,6 +35,7 @@ function acronym(title: string): string {
 }
 
 export function ChannelsScreen() {
+  const { t, lang } = useI18n();
   const [q, setQ] = useState('');
   const dq = useDebounced(q, 450);
   const searching = dq.trim().length >= 2;
@@ -45,31 +47,31 @@ export function ChannelsScreen() {
   const del = useDeleteChannel();
 
   return (
-    <List style={{ paddingBottom: 88 }}>
-      <Section header="Додати канал" footer="Введи назву каналу — знайду в Telegram">
+    <List style={{ paddingBottom: 'calc(88px + var(--app-safe-bottom))' }}>
+      <Section header={t('channels.addHeader')} footer={t('channels.addFooter')}>
         <div style={{ padding: '6px 16px' }}>
-          <Input placeholder="Пошук каналу…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input placeholder={t('channels.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </Section>
 
       {searching ? (
-        <Section header="Результати пошуку">
+        <Section header={t('channels.searchResults')}>
           {search.isLoading && (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
               <Spinner size="m" />
             </div>
           )}
           {search.data && search.data.length === 0 && (
-            <Cell style={{ color: 'var(--tgui--hint_color)' }}>Нічого не знайдено</Cell>
+            <Cell style={{ color: 'var(--tgui--hint_color)' }}>{t('channels.nothingFound')}</Cell>
           )}
           {search.data?.map((r) => (
             <Cell
               key={r.tgId}
               before={<Avatar size={40} src={r.avatar ?? undefined} acronym={acronym(r.title)} />}
-              subtitle={`${r.username ? `@${r.username} · ` : ''}${formatCount(r.subscribers)} підписників`}
+              subtitle={`${r.username ? `@${r.username} · ` : ''}${formatCount(r.subscribers, lang)} ${t('channels.subscribers')}`}
               after={
                 r.added ? (
-                  <Caption style={{ color: 'var(--tgui--hint_color)' }}>✓ додано</Caption>
+                  <Caption style={{ color: 'var(--tgui--hint_color)' }}>{t('channels.added')}</Caption>
                 ) : (
                   <IconButton
                     mode="bezeled"
@@ -86,7 +88,7 @@ export function ChannelsScreen() {
           ))}
         </Section>
       ) : (
-        <Section header={`Мої канали${channels ? ` (${channels.length})` : ''}`}>
+        <Section header={`${t('channels.mine')}${channels ? ` (${channels.length})` : ''}`}>
           {isLoading &&
             [0, 1, 2].map((i) => (
               <Cell key={i} before={<Skeleton visible style={{ width: 40, height: 40, borderRadius: 20 }} />}>
@@ -94,13 +96,13 @@ export function ChannelsScreen() {
               </Cell>
             ))}
           {channels && channels.length === 0 && (
-            <Cell style={{ color: 'var(--tgui--hint_color)' }}>Ще немає каналів — скористайся пошуком вище</Cell>
+            <Cell style={{ color: 'var(--tgui--hint_color)' }}>{t('channels.empty')}</Cell>
           )}
           {channels?.map((ch) => (
             <Cell
               key={ch.id}
               before={<Avatar size={40} src={ch.avatar ?? undefined} acronym={acronym(ch.title)} />}
-              subtitle={`${ch.username ? `@${ch.username} · ` : ''}${formatCount(ch.subscribers)} підписників`}
+              subtitle={`${ch.username ? `@${ch.username} · ` : ''}${formatCount(ch.subscribers, lang)} ${t('channels.subscribers')}`}
               after={
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <Switch

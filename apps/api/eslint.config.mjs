@@ -24,6 +24,9 @@ export default [
       ...tseslint.configs.recommended.rules,
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/explicit-function-return-type': 'off',
+      // TypeScript already resolves identifiers (incl. Node globals like
+      // `process`/`console`); `no-undef` is redundant and flags them falsely.
+      'no-undef': 'off',
     },
   },
   prettier,

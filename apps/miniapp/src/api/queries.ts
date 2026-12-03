@@ -1,6 +1,78 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ChannelDto, ChannelSearchResultDto, DigestDto } from '@nexus/shared';
+import type {
+  ChannelDto,
+  ChannelSearchResultDto,
+  CountryDto,
+  DigestDto,
+  InterestsInput,
+  Language,
+  MeDto,
+  OnboardingInput,
+  TopicDto,
+  UserInterestDto,
+} from '@nexus/shared';
 import { ApiError, apiGet, apiSend } from './client';
+
+const ME_KEY = ['me'];
+
+export function useMe() {
+  return useQuery<MeDto, ApiError>({
+    queryKey: ME_KEY,
+    queryFn: () => apiGet<MeDto>('/me'),
+  });
+}
+
+export function useCountries() {
+  return useQuery<CountryDto[], ApiError>({
+    queryKey: ['countries'],
+    queryFn: () => apiGet<CountryDto[]>('/countries'),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useCompleteOnboarding() {
+  const qc = useQueryClient();
+  return useMutation<MeDto, ApiError, OnboardingInput>({
+    mutationFn: (input) => apiSend<MeDto>('POST', '/me/onboarding', input),
+    onSuccess: (me) => {
+      qc.setQueryData(ME_KEY, me);
+      qc.invalidateQueries({ queryKey: INTERESTS_KEY });
+    },
+  });
+}
+
+export function useTopics() {
+  return useQuery<TopicDto[], ApiError>({
+    queryKey: ['topics'],
+    queryFn: () => apiGet<TopicDto[]>('/topics'),
+    staleTime: 5 * 60_000,
+  });
+}
+
+const INTERESTS_KEY = ['interests'];
+
+export function useInterests() {
+  return useQuery<UserInterestDto[], ApiError>({
+    queryKey: INTERESTS_KEY,
+    queryFn: () => apiGet<UserInterestDto[]>('/me/interests'),
+  });
+}
+
+export function useSetInterests() {
+  const qc = useQueryClient();
+  return useMutation<UserInterestDto[], ApiError, InterestsInput>({
+    mutationFn: (input) => apiSend<UserInterestDto[]>('PUT', '/me/interests', input),
+    onSuccess: (data) => qc.setQueryData(INTERESTS_KEY, data),
+  });
+}
+
+export function useSetLanguage() {
+  const qc = useQueryClient();
+  return useMutation<MeDto, ApiError, Language>({
+    mutationFn: (language) => apiSend<MeDto>('PATCH', '/me/language', { language }),
+    onSuccess: (me) => qc.setQueryData(ME_KEY, me),
+  });
+}
 
 export function useLatestDigest() {
   return useQuery<DigestDto, ApiError>({

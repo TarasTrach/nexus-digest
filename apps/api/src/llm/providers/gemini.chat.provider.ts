@@ -29,7 +29,13 @@ export class GeminiChatProvider implements ChatProvider {
       parts: [{ text: m.content }],
     }));
 
-    const config: Record<string, unknown> = {};
+    const config: Record<string, unknown> = {
+      // Our flows (filter/score/compose/personalize) are structured classification
+      // and generation — no reasoning needed. Disabling thinking is essential for
+      // the higher "flash" models: otherwise thinking tokens consume maxOutputTokens
+      // and truncate the JSON (causing parse failures). Also cheaper and faster.
+      thinkingConfig: { thinkingBudget: 0 },
+    };
     if (req.system) config.systemInstruction = req.system;
     if (req.temperature !== undefined) config.temperature = req.temperature;
     if (req.maxTokens !== undefined) config.maxOutputTokens = req.maxTokens;
